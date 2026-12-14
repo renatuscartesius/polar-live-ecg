@@ -90,7 +90,7 @@
 </header>
 
 <main id="panels">
-  <div class="empty" id="empty">Nog geen sensor verbonden. Doe de borstband om (elektroden bevochtigen) en klik op <b>+ Sensor verbinden</b>.</div>
+  <div class="empty" id="empty">Nog geen sensor verbonden. Doe de borstband om (elektroden bevochtigen) en klik op <b>+ Sensor verbinden</b>.<br><small>Werkt in Google Chrome of Microsoft Edge op Android, Windows of Chromebook – niet op iPhone/iPad, niet in Samsung Internet of Firefox. Een sensor verschijnt alleen als de band gedragen wordt en niet met een andere app of horloge verbonden is.</small></div>
 </main>
 
 <footer>
@@ -152,12 +152,32 @@ let wakeLock = null;
 
 /* ---------- Ondersteuning controleren ---------- */
 const supportEl = document.getElementById('support');
-if (!('bluetooth' in navigator)) {
-  supportEl.textContent = 'Deze browser ondersteunt geen Web Bluetooth. Open dit bestand in Microsoft Edge of Google Chrome.';
-  document.getElementById('add').disabled = true;
+function showProblem(text) { supportEl.textContent = text || ''; }
+
+// Herken de meest voorkomende reden waarom Bluetooth niet beschikbaar is
+function envProblem() {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1))
+    return 'iPhone/iPad ondersteunt geen Bluetooth via webpagina’s (ook niet in Chrome). Gebruik een Android-tablet of een Windows-laptop.';
+  if (/SamsungBrowser/.test(ua))
+    return 'Geopend in Samsung Internet: dat ondersteunt geen Bluetooth. Open de link in Google Chrome (menu → Openen in andere browser).';
+  if (/Firefox|FxiOS/.test(ua))
+    return 'Firefox ondersteunt geen Bluetooth via webpagina’s. Open de link in Google Chrome of Microsoft Edge.';
+  if (/; wv\)/.test(ua) || /FBAN|FBAV|Instagram|WhatsApp|Teams|GSA\//.test(ua))
+    return 'De pagina is geopend in de ingebouwde browser van een andere app (bv. QR-scanner, WhatsApp, Teams). Open de link in Google Chrome.';
+  if (!window.isSecureContext)
+    return 'De pagina is niet via https geopend. Gebruik https://tinyurl.com/polarecg in Chrome.';
+  if (!('bluetooth' in navigator))
+    return 'Deze browser ondersteunt geen Bluetooth via webpagina’s. Gebruik een recente Google Chrome of Microsoft Edge.';
+  return null;
+}
+const problem = envProblem();
+if (problem) {
+  showProblem(problem);
+  if (!('bluetooth' in navigator)) document.getElementById('add').disabled = true;
 } else if (navigator.bluetooth.getAvailability) {
   navigator.bluetooth.getAvailability().then(ok => {
-    if (!ok) supportEl.textContent = 'Bluetooth lijkt uitgeschakeld of niet beschikbaar op deze laptop.';
+    if (!ok) showProblem('Bluetooth staat uit of is niet beschikbaar op dit toestel. Zet Bluetooth aan (op Android ook Locatie) en herlaad de pagina.');
   }).catch(() => {});
 }
 
@@ -216,15 +236,30 @@ function applyLayout() {
 
 async function addSensor() {
   let device;
+  if (!('bluetooth' in navigator)) { showProblem(envProblem()); return; }
   try {
     device = await navigator.bluetooth.requestDevice({
       filters: [{ namePrefix: 'Polar' }],
       optionalServices: ['heart_rate', 'battery_service', PMD_SERVICE]
     });
   } catch (err) {
-    if (err && err.name !== 'NotFoundError') alert('Verbinden geannuleerd of mislukt: ' + err.message);
+    const name = err && err.name, msg = (err && err.message) || '';
+    if (name === 'NotFoundError' && /cancel/i.test(msg)) {
+      showProblem('Geen sensor gekozen. Verschijnt de sensor niet in de lijst? Band omdoen met vochtige elektroden (de sensor zendt pas uit bij huidcontact) en loskoppelen van andere apps/horloges.');
+    } else if (name === 'NotFoundError' && /adapter/i.test(msg)) {
+      showProblem('Bluetooth staat uit of is niet beschikbaar. Zet Bluetooth aan (op Android ook Locatie) en probeer opnieuw.');
+    } else if (name === 'NotFoundError' && /disabled/i.test(msg)) {
+      showProblem('Bluetooth via webpagina’s is uitgeschakeld in deze browser (instelling of ICT-beleid).');
+    } else if (name === 'SecurityError') {
+      showProblem('Bluetooth geweigerd door de browser: geblokkeerd door ICT-beleid, of de pagina is in een ingesloten venster geopend. Open de link rechtstreeks in Chrome/Edge.');
+    } else if (name === 'NotAllowedError') {
+      showProblem('Toestemming voor Bluetooth geweigerd. Chrome: tik op het slotje naast het adres → Machtigingen. Android: Instellingen → Apps → Chrome → Machtigingen → Apparaten in de buurt (en Locatie) toestaan.');
+    } else {
+      showProblem('Verbinden mislukt: ' + (name || '') + ' ' + msg);
+    }
     return;
   }
+  showProblem('');
   for (const s of sensors) if (s.device.id === device.id) { s.connect(); return; }
   const s = new Sensor(device);
   sensors.add(s);
