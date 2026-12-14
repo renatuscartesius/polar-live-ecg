@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<!-- Beveiliging: deze pagina mag GEEN enkele netwerkverbinding maken (connect-src 'none'),
+     laadt geen externe scripts/stijlen en slaat niets op. Alle data blijft in het geheugen van de browser. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polar live ECG – cardiale revalidatie</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1b1f24; --muted:#5f6b7a; --line:#d9dde3; --accent:#0b6bcb; --ok:#1a7f37; --warn:#b54708; --err:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 "Segoe UI", system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { position:sticky; top:0; z-index:5; background:var(--card); border-bottom:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; }
+  h1 { font-size:17px; margin:0 12px 0 0; }
+  button, select { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; }
+  button.on { background:#fde7e7; border-color:#e5a5a5; }
+  label.ctl { display:flex; gap:6px; align-items:center; color:var(--muted); }
+  #support { color:var(--err); font-weight:600; }
+  main { padding:14px 16px 4px; display:flex; flex-direction:column; gap:14px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px 12px; }
+  .top { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin-bottom:8px; }
+  .name { font-weight:600; }
+  .label { width:170px; padding:4px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .status { font-size:13px; }
+  .status.ok { color:var(--ok); } .status.warn { color:var(--warn); } .status.err { color:var(--err); }
+  .metrics { display:flex; gap:18px; margin-left:auto; align-items:baseline; }
+  .metric { text-align:right; }
+  .metric b { font-size:24px; font-variant-numeric:tabular-nums; }
+  .metric span { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .ecgwrap { position:relative; width:100%; border:1px solid #e8c6c6; border-radius:4px; overflow:hidden; }
+  .ecgwrap canvas { position:absolute; left:0; top:0; }
+  .tacho { width:100%; height:90px; display:block; margin-top:8px; border:1px solid var(--line); border-radius:4px; }
+  .note { background:#fff7e6; border:1px solid #f5d39a; border-radius:6px; padding:8px 10px; color:#6b4500; }
+  .scale { font-size:12px; color:var(--muted); margin-top:4px; }
+  footer { padding:6px 16px 20px; color:var(--muted); font-size:12.5px; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-top:8px; }
+  summary { cursor:pointer; font-weight:600; color:var(--ink); }
+  .empty { color:var(--muted); padding:30px; text-align:center; border:2px dashed var(--line); border-radius:10px; }
+  #overview { flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; }
+  #overview:empty { display:none; }
+  .chip { display:flex; align-items:center; gap:6px; padding:3px 10px; border-radius:14px; border:1px solid var(--line); background:#fafbfc; cursor:pointer; font-size:13px; }
+  .dot { width:11px; height:11px; border-radius:50%; background:#9aa4b2; flex:none; }
+  .q0 .dot, .dot.q0 { background:#1a7f37; } .q1 .dot, .dot.q1 { background:#e8a317; } .q2 .dot, .dot.q2 { background:#d92d20; }
+  .qbadge { display:flex; align-items:center; gap:6px; padding:3px 10px; border-radius:6px; font-size:13px; font-weight:600; background:#f0f2f5; }
+  .qbadge.q0 { background:#e6f4ea; color:#14532d; } .qbadge.q1 { background:#fff4d6; color:#7a4b00; } .qbadge.q2 { background:#fde8e7; color:#8a1c12; }
+  .panel.q2 { border-color:#f0a39c; box-shadow:0 0 0 2px #fde8e7; }
+  /* Tegelweergave (tablet): 1, 2, 4 of 6 sensoren per scherm */
+  main.tiled { display:grid; gap:10px; padding:10px; height:calc(100vh - var(--hdr, 60px)); height:calc(100dvh - var(--hdr, 60px));
+               grid-template-columns:repeat(var(--cols,1), minmax(0,1fr)); grid-template-rows:repeat(var(--rows,1), minmax(0,1fr)); }
+  main.tiled .panel { display:flex; flex-direction:column; min-height:0; padding:6px 8px 8px; }
+  main.tiled .panel.off { display:none; }
+  main.tiled .top { margin-bottom:4px; }
+  main.tiled .ecgarea { flex:1; min-height:0; display:flex; flex-direction:column; }
+  main.tiled .ecgwrap { flex:1; min-height:60px; }
+  main.tiled .tacho { height:56px; flex:none; margin-top:6px; }
+  main.tiled .empty { grid-column:1 / -1; }
+  main.compact .sec, main.compact .legend, main.compact .ecgscale { display:none; }
+  main.compact .metric b { font-size:20px; }
+  main.compact .label { width:110px; }
+  main.compact .qbadge { font-size:12px; }
+  #pager { display:none; align-items:center; gap:6px; }
+  #pager button { min-width:44px; }
+  .legend i { display:inline-block; width:9px; height:9px; border-radius:50%; margin:0 3px 0 8px; vertical-align:middle; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Polar live ECG / HR</h1>
+  <button id="add" class="primary">+ Sensor verbinden</button>
+  <label class="ctl">Snelheid
+    <select id="speed"><option value="25" selected>25 mm/s</option><option value="50">50 mm/s</option></select>
+  </label>
+  <label class="ctl">Versterking
+    <select id="gain"><option value="5">5 mm/mV</option><option value="10" selected>10 mm/mV</option><option value="20">20 mm/mV</option></select>
+  </label>
+  <label class="ctl">Filter
+    <select id="filter"><option value="raw" selected>Ruw signaal</option><option value="hp">Basislijnfilter 0,5 Hz</option></select>
+  </label>
+  <label class="ctl">Weergave
+    <select id="tiles"><option value="all" selected>Alle (scrollen)</option><option value="1">1 per scherm</option><option value="2">2 per scherm</option><option value="4">4 per scherm</option><option value="6">6 per scherm</option></select>
+  </label>
+  <span id="pager"><button id="prev" title="Vorige pagina">◀</button><span id="pageinfo"></span><button id="next" title="Volgende pagina">▶</button></span>
+  <button id="freeze" title="Beeld bevriezen om te beoordelen (spatiebalk)">❚❚ Bevriezen</button>
+  <span id="support"></span>
+  <div id="overview" aria-label="Signaalkwaliteit alle sensoren"></div>
+</header>
+
+<main id="panels">
+  <div class="empty" id="empty">Nog geen sensor verbonden. Doe de borstband om (elektroden bevochtigen) en klik op <b>+ Sensor verbinden</b>.</div>
+</main>
+
+<footer>
+  <b>Geen diagnostisch medisch hulpmiddel.</b> Weergave voor monitoring tijdens training; de Polar-borstband is een 1-afleiding-signaal (ongeveer afleiding I/CM5-achtig, afhankelijk van positie) en vervangt geen 12-afleidingen-ECG.<br>
+  Privacy: deze pagina maakt geen netwerkverbindingen, gebruikt geen cookies of opslag en bewaart niets. Na sluiten van het tabblad is alle data weg. Vul geen patiëntnamen in bij de labels.
+  <details>
+    <summary>Hoe wordt de signaalkwaliteit bepaald?</summary>
+    <ul>
+      <li><b>Rood:</b> geen huidcontact, &gt; 4 s geen slagen, &lt; 80% geldige slagen (laatste 60 s), ECG-stroom onderbroken, vlak ECG of QRS-amplitude &lt; 0,2 mV, zeer veel ruis.</li>
+      <li><b>Oranje:</b> 80–95% geldige slagen, HF van de sensor en HF berekend uit RR verschillen &gt; 15%, QRS-amplitude &lt; 0,5 mV, verhoogde ruis (H10).</li>
+      <li><b>Artefact-slag:</b> RR &lt; 300 of &gt; 2000 ms, of &gt; 22% afwijking van de mediaan van de vorige geldige slagen, of ≈ 2× mediaan (gemiste slag).</li>
+      <li><b>Mogelijke extrasystole:</b> kort-lang-patroon waarbij beide intervallen samen ≈ 2× mediaan (compensatoire pauze). Telt niet als artefact, maar wordt oranje getoond. Bij voorkamerfibrillatie of veel ectopie daalt het percentage geldige slagen: beoordeel dat dan klinisch (H10-curve).</li>
+      <li><b>H10-ruis:</b> robuuste schatting van hoogfrequente ruis (spier/beweging) t.o.v. QRS-amplitude (signaal/ruis-verhouding).</li>
+      <li>Duurt de eerste 10 slagen: label "bezig…".</li>
+    </ul>
+  </details>
+  <details>
+    <summary>Informatie voor ICT</summary>
+    <ul>
+      <li><b>Geen installatie:</b> één statisch HTML-bestand, geopend in Microsoft Edge of Google Chrome. Gebruikt de ingebouwde browser-API <i>Web Bluetooth</i>.</li>
+      <li><b>Geen netwerkverkeer:</b> Content-Security-Policy <code>default-src 'none'; connect-src 'none'</code> – de browser blokkeert elke verbinding naar buiten. Geen externe bibliotheken, geen CDN, geen tracking.</li>
+      <li><b>Geen dataopslag:</b> geen localStorage/IndexedDB/cookies, geen bestanden weggeschreven. Er worden geen persoonsgegevens verwerkt; sensoren worden enkel herkend aan hun Polar-toestel-ID.</li>
+      <li><b>Bluetooth-scope:</b> de browser toont een keuzevenster; alleen toestellen met naam "Polar…" zijn zichtbaar en alleen hartslag-, batterij- en Polar-meetservice (PMD) worden aangesproken. Verbinding vraagt telkens een expliciete klik van de gebruiker.</li>
+      <li><b>Beleid:</b> als Web Bluetooth via groepsbeleid is uitgeschakeld (<code>DefaultWebBluetoothGuardSetting</code>), kan het voor dit bestand of een intranet-URL toegestaan worden met <code>WebBluetoothAllowedForUrls</code>. Alternatief: het bestand op een interne HTTPS-server plaatsen.</li>
+      <li><b>Kwaliteitsdrempels:</b> aanpasbaar in het object <code>Q</code> bovenaan het script.</li>
+      <li><b>Broncode:</b> volledig leesbaar in dit bestand (≈ 400 regels JavaScript), te reviewen vóór gebruik.</li>
+    </ul>
+  </details>
+</footer>
+
+<script>
+'use strict';
+
+/* ---------- Constanten (Polar BLE / Bluetooth SIG) ---------- */
+const PMD_SERVICE = 'fb005c80-02e7-f387-1cad-8acd2d8df0c8';   // Polar Measurement Data service (alleen H10)
+const PMD_CP      = 'fb005c81-02e7-f387-1cad-8acd2d8df0c8';   // control point
+const PMD_DATA    = 'fb005c82-02e7-f387-1cad-8acd2d8df0c8';   // datastroom
+// Start ECG: opcode 0x02 (start), type 0x00 (ECG), sample rate 130 Hz, resolutie 14 bit
+const START_ECG   = new Uint8Array([0x02, 0x00, 0x00, 0x01, 0x82, 0x00, 0x01, 0x01, 0x0E, 0x00]);
+const FS = 130;                 // ECG-samplefrequentie H10 (Hz)
+const PAPER_MM = 150;           // breedte van de strook in mm (6 s bij 25 mm/s)
+const ECG_HEIGHT_MM = 40;       // hoogte van de strook in mm
+const TACHO_SECONDS = 90;
+// Drempels signaalkwaliteit (aanpasbaar)
+const Q = {
+  rrMin: 300, rrMax: 2000,      // ms, fysiologisch plausibel
+  rrDev: 0.22,                  // max. relatieve afwijking t.o.v. mediaan
+  dropoutMs: 4000,              // geen slagen gedurende … ms → rood
+  validRed: 80, validOrange: 95,// % geldige slagen in laatste 60 s
+  hrMismatch: 0.15,             // HF sensor vs HF uit RR
+  ampRed: 200, ampOrange: 500,  // QRS-amplitude µV (H10)
+  flat: 50,                     // piek-piek µV → vlak signaal
+  snrRed: 8, snrOrange: 20      // QRS-amplitude / hoogfrequente ruis (H10)
+};
+
+const state = { speed: 25, gain: 10, filter: 'raw', frozen: false, tiles: 'all', page: 0 };
+const sensors = new Set();
+let wakeLock = null;
+
+/* ---------- Ondersteuning controleren ---------- */
+const supportEl = document.getElementById('support');
+if (!('bluetooth' in navigator)) {
+  supportEl.textContent = 'Deze browser ondersteunt geen Web Bluetooth. Open dit bestand in Microsoft Edge of Google Chrome.';
+  document.getElementById('add').disabled = true;
+} else if (navigator.bluetooth.getAvailability) {
+  navigator.bluetooth.getAvailability().then(ok => {
+    if (!ok) supportEl.textContent = 'Bluetooth lijkt uitgeschakeld of niet beschikbaar op deze laptop.';
+  }).catch(() => {});
+}
+
+/* ---------- Bediening ---------- */
+document.getElementById('add').addEventListener('click', addSensor);
+document.getElementById('speed').addEventListener('change', e => { state.speed = +e.target.value; sensors.forEach(s => s.layout()); });
+document.getElementById('gain').addEventListener('change', e => { state.gain = +e.target.value; sensors.forEach(s => s.layout()); });
+document.getElementById('filter').addEventListener('change', e => { state.filter = e.target.value; });
+const freezeBtn = document.getElementById('freeze');
+freezeBtn.addEventListener('click', toggleFreeze);
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLSelectElement)) { e.preventDefault(); toggleFreeze(); }
+});
+function toggleFreeze() {
+  state.frozen = !state.frozen;
+  freezeBtn.classList.toggle('on', state.frozen);
+  freezeBtn.textContent = state.frozen ? '▶ Hervatten' : '❚❚ Bevriezen';
+}
+window.addEventListener('resize', () => { setHdr(); sensors.forEach(s => { s.rrDirty = true; }); });
+document.getElementById('tiles').addEventListener('change', e => { state.tiles = e.target.value; state.page = 0; applyLayout(); });
+document.getElementById('prev').addEventListener('click', () => { state.page--; applyLayout(); });
+document.getElementById('next').addEventListener('click', () => { state.page++; applyLayout(); });
+
+function setHdr() {
+  document.documentElement.style.setProperty('--hdr', document.querySelector('header').offsetHeight + 'px');
+}
+
+/* Verdeel de sensoren over tegels/pagina's */
+function applyLayout() {
+  const main = document.getElementById('panels');
+  const list = [...sensors];
+  const tiled = state.tiles !== 'all';
+  const per = tiled ? +state.tiles : Math.max(1, list.length);
+  const pages = Math.max(1, Math.ceil(list.length / per));
+  state.page = Math.max(0, Math.min(state.page, pages - 1));
+  const k = Math.max(1, Math.min(per, list.length));           // tegels effectief nodig
+  const cols = k <= 2 ? 1 : 2, rows = Math.ceil(k / cols);
+  main.classList.toggle('tiled', tiled);
+  main.classList.toggle('compact', tiled && k >= 4);
+  main.style.setProperty('--cols', cols);
+  main.style.setProperty('--rows', rows);
+  list.forEach((s, i) => {
+    const on = !tiled || Math.floor(i / per) === state.page;
+    s.offscreen = !on;
+    s.el.classList.toggle('off', !on);
+  });
+  const pager = document.getElementById('pager');
+  pager.style.display = tiled && pages > 1 ? 'flex' : 'none';
+  document.getElementById('pageinfo').textContent = (state.page + 1) + ' / ' + pages;
+  document.getElementById('tiles').value = state.tiles;
+  setHdr();
+  requestAnimationFrame(() => sensors.forEach(s => { if (!s.offscreen) s.layout(); }));
+}
+
+async function addSensor() {
+  let device;
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'Polar' }],
+      optionalServices: ['heart_rate', 'battery_service', PMD_SERVICE]
+    });
+  } catch (err) {
+    if (err && err.name !== 'NotFoundError') alert('Verbinden geannuleerd of mislukt: ' + err.message);
+    return;
+  }
+  for (const s of sensors) if (s.device.id === device.id) { s.connect(); return; }
+  const s = new Sensor(device);
+  sensors.add(s);
+  document.getElementById('empty').style.display = 'none';
+  if (state.tiles !== 'all') state.page = Math.floor((sensors.size - 1) / +state.tiles);  // toon de nieuwe sensor
+  applyLayout();
+  s.connect();
+  requestWakeLock();
+}
+
+async function requestWakeLock() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && sensors.size) requestWakeLock(); });
+
+/* ---------- Sensor ---------- */
+class Sensor {
+  constructor(device) {
+    this.device = device;
+    this.connected = false;
+    this.hasEcg = false;
+    this.queue = [];
+    this.playing = false;
+    this.lastT = 0; this.budget = 0;
+    this.x = 0; this.prevY = null;
+    this.hpX = 0; this.hpY = 0;
+    this.rr = [];            // {t, ms, cls: 'ok' | 'art' | 'ect'}
+    this.rrDirty = false;
+    this.hr = 0; this.contact = true; this.contactSupported = false;
+    this.lastRRt = 0; this.lastEcgT = 0;
+    this.qbuf = []; this.qX = 0; this.qY = 0;   // ECG-buffer voor kwaliteitsanalyse
+    this.qLevel = -1; this.qText = 'bezig…';
+    this.buildDom();
+    device.addEventListener('gattserverdisconnected', () => this.onDisconnect());
+  }
+
+  buildDom() {
+    const p = document.createElement('section');
+    p.className = 'panel';
+    p.innerHTML = `
+      <div class="top">
+        <span class="name"></span>
+        <input class="label" placeholder="label, bv. Fiets 3" maxlength="30" title="Geen patiëntnamen invullen">
+        <span class="status warn">verbinden…</span>
+        <span class="qbadge"><span class="dot"></span><span class="qtext">kwaliteit: bezig…</span></span>
+        <div class="metrics">
+          <div class="metric ecgonly" style="display:none"><b class="amp">–</b><span>QRS mV</span></div>
+          <div class="metric ecgonly sec" style="display:none"><b class="snr">–</b><span>signaal/ruis</span></div>
+          <div class="metric"><b class="valid">–</b><span>geldig %</span></div>
+          <div class="metric"><b class="hr">–</b><span>HF /min</span></div>
+          <div class="metric"><b class="rrv">–</b><span>RR ms</span></div>
+          <div class="metric sec"><b class="rmssd">–</b><span>RMSSD ms</span></div>
+          <div class="metric sec"><b class="bat">–</b><span>batterij</span></div>
+        </div>
+        <button class="reconnect" style="display:none">Opnieuw verbinden</button>
+        <button class="remove" title="Sensor loskoppelen">✕</button>
+      </div>
+      <div class="ecgarea"></div>
+      <canvas class="tacho"></canvas>
+      <div class="scale legend">RR-tachogram (laatste ${TACHO_SECONDS} s):<i style="background:#0b6bcb"></i>geldige slag<i style="background:#e8a317"></i>mogelijke extrasystole<i style="background:#d92d20"></i>artefact / gemiste slag</div>`;
+    this.el = p;
+    this.q = sel => p.querySelector(sel);
+    this.q('.name').textContent = this.device.name || 'Polar-sensor';
+    this.q('.remove').addEventListener('click', () => this.remove());
+    this.q('.reconnect').addEventListener('click', () => this.connect());
+    this.q('.label').addEventListener('input', renderOverview);
+    this.tacho = this.q('.tacho');
+    document.getElementById('panels').appendChild(p);
+    renderOverview();
+  }
+
+  setStatus(text, cls) { const s = this.q('.status'); s.textContent = text; s.className = 'status ' + cls; }
+
+  async connect() {
+    this.setStatus('verbinden…', 'warn');
+    this.q('.reconnect').style.display = 'none';
+    try {
+      const server = await this.device.gatt.connect();
+      this.connected = true;
+      this.connectT = performance.now(); this.lastRRt = 0; this.lastEcgT = 0; this.qbuf = [];
+
+      // Hartslag + RR (H9 en H10)
+      const hrs = await server.getPrimaryService('heart_rate');
+      const hrc = await hrs.getCharacteristic('heart_rate_measurement');
+      hrc.addEventListener('characteristicvaluechanged', e => this.onHR(e.target.value));
+      await hrc.startNotifications();
+
+      // Batterij
+      try {
+        const bs = await server.getPrimaryService('battery_service');
+        const bc = await bs.getCharacteristic('battery_level');
+        this.q('.bat').textContent = (await bc.readValue()).getUint8(0) + '%';
+      } catch (_) {}
+
+      // ECG via Polar Measurement Data (alleen H10)
+      this.hasEcg = false;
+      try {
+        const pmd = await server.getPrimaryService(PMD_SERVICE);
+        const cp = await pmd.getCharacteristic(PMD_CP);
+        const data = await pmd.getCharacteristic(PMD_DATA);
+        cp.addEventListener('characteristicvaluechanged', e => this.onCpResponse(e.target.value));
+        await cp.startNotifications();
+        data.addEventListener('characteristicvaluechanged', e => this.onPMD(e.target.value));
+        await data.startNotifications();
+        await cp.writeValueWithResponse(START_ECG);
+        this.hasEcg = true;
+      } catch (_) {
+        this.hasEcg = false;
+      }
+      this.setupEcgArea();
+      this.el.querySelectorAll('.ecgonly').forEach(e => { e.style.display = this.hasEcg ? '' : 'none'; });
+      this.setStatus(this.hasEcg ? 'verbonden – ECG 130 Hz' : 'verbonden – enkel HF/RR', 'ok');
+    } catch (err) {
+      this.connected = false;
+      this.setStatus('verbinding mislukt: ' + err.message, 'err');
+      this.q('.reconnect').style.display = '';
+    }
+  }
+
+  onCpResponse(dv) {
+    // Antwoord: 0xF0, opcode, type, status (0 = OK)
+    if (dv.byteLength >= 4 && dv.getUint8(0) === 0xF0 && dv.getUint8(1) === 0x02) {
+      const st = dv.getUint8(3);
+      if (st !== 0) this.setStatus('ECG-start geweigerd door sensor (code ' + st + '). Is een andere app al verbonden?', 'err');
+    }
+  }
+
+  setupEcgArea() {
+    const area = this.q('.ecgarea');
+    area.innerHTML = '';
+    if (!this.hasEcg) {
+      const n = document.createElement('div');
+      n.className = 'note';
+      n.textContent = 'Deze sensor (' + (this.device.name || 'Polar') + ') stelt via Bluetooth geen ECG-golfvorm ter beschikking – alleen hartfrequentie en RR-intervallen. Dat geldt voor de Polar H9. Voor een live ECG-curve is een Polar H10 nodig.';
+      area.appendChild(n);
+      this.wrap = null;
+      return;
+    }
+    this.wrap = document.createElement('div');
+    this.wrap.className = 'ecgwrap';
+    this.grid = document.createElement('canvas');
+    this.trace = document.createElement('canvas');
+    this.wrap.append(this.grid, this.trace);
+    area.appendChild(this.wrap);
+    const sc = document.createElement('div');
+    sc.className = 'scale ecgscale';
+    area.appendChild(sc);
+    // herteken automatisch bij elke formaatwijziging (draaien tablet, andere tegelindeling)
+    if (this.ro) this.ro.disconnect();
+    let last = '';
+    this.ro = new ResizeObserver(() => {
+      const key = this.wrap.clientWidth + 'x' + (state.tiles === 'all' ? 0 : this.wrap.clientHeight);
+      if (key !== last) { last = key; this.layout(); }
+    });
+    this.ro.observe(this.wrap);
+    this.layout();
+  }
+
+  layout() {
+    this.drawTacho(true);
+    if (!this.wrap) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = this.wrap.clientWidth;
+    if (!w) return;
+    this.pxPerMm = w / PAPER_MM;                                   // zelfde mm-schaal horizontaal en verticaal
+    let h;
+    if (state.tiles === 'all') { h = Math.round(ECG_HEIGHT_MM * this.pxPerMm); this.wrap.style.height = h + 'px'; }
+    else { this.wrap.style.height = ''; h = Math.max(60, this.wrap.clientHeight); }
+    this.w = w; this.h = h;
+    for (const c of [this.grid, this.trace]) {
+      c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+      c.style.width = w + 'px'; c.style.height = h + 'px';
+      c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    this.tctx = this.trace.getContext('2d');
+    this.x = 0; this.prevY = null;
+    this.drawGrid();
+    this.q('.ecgscale').textContent = `${state.speed} mm/s · ${state.gain} mm/mV · venster ${(PAPER_MM / state.speed).toFixed(0)} s · kalibratiepuls links = 1 mV · klein hokje 1 mm (${(1000 / state.speed).toFixed(0)} ms)`;
+  }
+
+  drawGrid() {
+    const g = this.grid.getContext('2d'), w = this.w, h = this.h, mm = this.pxPerMm;
+    g.fillStyle = '#fffdfd'; g.fillRect(0, 0, w, h);
+    const lines = (step, color, width) => {
+      g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+      for (let x = 0; x <= w; x += step * mm) { g.moveTo(Math.round(x) + .5, 0); g.lineTo(Math.round(x) + .5, h); }
+      for (let y = h / 2; y <= h; y += step * mm) { g.moveTo(0, Math.round(y) + .5); g.lineTo(w, Math.round(y) + .5); }
+      for (let y = h / 2 - step * mm; y >= 0; y -= step * mm) { g.moveTo(0, Math.round(y) + .5); g.lineTo(w, Math.round(y) + .5); }
+      g.stroke();
+    };
+    if (mm >= 3) lines(1, 'rgba(230,140,140,0.25)', 1);
+    lines(5, 'rgba(215,90,90,0.45)', 1);
+    // kalibratiepuls 1 mV
+    const base = h / 2, top = base - state.gain * mm, x0 = 2 * mm, x1 = x0 + 5 * mm;
+    g.strokeStyle = '#555'; g.lineWidth = 1.5; g.beginPath();
+    g.moveTo(0, base); g.lineTo(x0, base); g.lineTo(x0, top); g.lineTo(x1, top); g.lineTo(x1, base); g.lineTo(x1 + 2 * mm, base);
+    g.stroke();
+  }
+
+  onPMD(dv) {
+    if (dv.byteLength < 10 || dv.getUint8(0) !== 0x00) return;   // 0x00 = ECG
+    if ((dv.getUint8(9) & 0x7F) !== 0x00) return;                // frametype 0: 3-byte samples in µV
+    const rc = 1 / (2 * Math.PI * 0.5), a = rc / (rc + 1 / FS);
+    for (let i = 10; i + 2 < dv.byteLength; i += 3) {
+      let v = dv.getUint8(i) | (dv.getUint8(i + 1) << 8) | (dv.getUint8(i + 2) << 16);
+      if (v & 0x800000) v -= 0x1000000;
+      this.queue.push(v);
+      this.qY = a * (this.qY + v - this.qX); this.qX = v;         // basislijnvrij signaal voor kwaliteitsmeting
+      this.qbuf.push(this.qY);
+    }
+    if (this.qbuf.length > FS * 5) this.qbuf.splice(0, this.qbuf.length - FS * 4);
+    this.lastEcgT = performance.now();
+    if (this.queue.length > FS * 10) this.queue.splice(0, this.queue.length - FS * 2);
+  }
+
+  onHR(dv) {
+    const flags = dv.getUint8(0);
+    let o = 1, hr;
+    if (flags & 0x01) { hr = dv.getUint16(o, true); o += 2; } else { hr = dv.getUint8(o); o += 1; }
+    if (flags & 0x08) o += 2;                                      // energy expended
+    const contactSupported = !!(flags & 0x04), contact = !!(flags & 0x02);
+    this.contactSupported = contactSupported; this.contact = contact; this.hr = hr;
+    this.q('.hr').textContent = hr > 0 ? hr : '–';
+    if (contactSupported && !contact) this.setStatus('geen huidcontact – elektroden bevochtigen / band aanspannen', 'warn');
+    else if (this.connected) this.setStatus(this.hasEcg ? 'verbonden – ECG 130 Hz' : 'verbonden – enkel HF/RR', 'ok');
+    if (flags & 0x10) {
+      const now = performance.now();
+      while (o + 1 < dv.byteLength) {
+        const ms = dv.getUint16(o, true) * 1000 / 1024; o += 2;
+        this.classifyRR(now, ms);
+        this.lastRRt = now;
+        this.q('.rrv').textContent = Math.round(ms);
+      }
+      const cutoff = now - TACHO_SECONDS * 1000;
+      while (this.rr.length && this.rr[0].t < cutoff) this.rr.shift();
+      const last = this.rr.filter(r => r.cls === 'ok').slice(-31);
+      if (last.length >= 5) {
+        let s = 0; for (let i = 1; i < last.length; i++) { const d = last[i].ms - last[i - 1].ms; s += d * d; }
+        this.q('.rmssd').textContent = Math.round(Math.sqrt(s / (last.length - 1)));
+      }
+      this.rrDirty = true;
+    }
+  }
+
+  /* Classificeer een RR-interval als geldig, artefact of mogelijke extrasystole */
+  classifyRR(t, ms) {
+    const ref = this.rr.filter(r => r.cls === 'ok').slice(-9).map(r => r.ms).sort((x, y) => x - y);
+    const med = ref.length >= 5 ? ref[ref.length >> 1] : null;
+    let cls = 'ok';
+    if (ms < Q.rrMin || ms > Q.rrMax) cls = 'art';
+    else if (med && Math.abs(ms - med) / med > Q.rrDev) {
+      cls = 'art';
+      const prev = this.rr[this.rr.length - 1];
+      // kort-lang met compensatoire pauze → mogelijke extrasystole
+      if (prev && prev.cls === 'art' && prev.ms < med * (1 - Q.rrDev) && ms > med * (1 + 0.05 ) &&
+          Math.abs(prev.ms + ms - 2 * med) / (2 * med) < 0.10) {
+        prev.cls = 'ect'; cls = 'ect';
+      }
+    }
+    this.rr.push({ t, ms, cls });
+  }
+
+  /* H10: QRS-amplitude en hoogfrequente ruis over de laatste ~4 s */
+  ecgQuality() {
+    const b = this.qbuf;
+    if (b.length < FS * 3) return null;
+    const segs = Math.floor(b.length / FS), p2p = [];
+    for (let s = 0; s < segs; s++) {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = s * FS; i < (s + 1) * FS; i++) { if (b[i] < mn) mn = b[i]; if (b[i] > mx) mx = b[i]; }
+      p2p.push(mx - mn);
+    }
+    p2p.sort((x, y) => x - y);
+    const amp = p2p[p2p.length >> 1];
+    const d = [];
+    for (let i = 1; i < b.length - 1; i++) d.push(Math.abs(b[i] - (b[i - 1] + b[i + 1]) / 2));
+    d.sort((x, y) => x - y);
+    const noise = Math.max(1, d[d.length >> 1] * 1.4826);
+    return { amp, noise, snr: amp / noise };
+  }
+
+  assessQuality() {
+    const now = performance.now();
+    if (!this.connected) { this.setQuality(2, ['niet verbonden']); return; }
+    let level = 0; const reasons = [];
+    const bump = (l, t) => { level = Math.max(level, l); reasons.push(t); };
+    if (this.contactSupported && !this.contact) bump(2, 'geen huidcontact');
+    if (now - (this.lastRRt || this.connectT || now) > Q.dropoutMs) bump(2, 'geen slagen gedetecteerd');
+
+    const win = this.rr.filter(r => now - r.t < 60000);
+    const calibrating = win.length < 10;
+    if (!calibrating) {
+      const art = win.filter(r => r.cls === 'art').length, ect = win.filter(r => r.cls === 'ect').length;
+      const pct = 100 * (1 - art / win.length);
+      this.q('.valid').textContent = Math.round(pct);
+      if (pct < Q.validRed) bump(2, Math.round(pct) + '% geldige slagen');
+      else if (pct < Q.validOrange) bump(1, Math.round(pct) + '% geldige slagen');
+      const ok = win.filter(r => r.cls === 'ok').slice(-10);
+      if (ok.length >= 5 && this.hr > 0) {
+        const hrRR = 60000 / (ok.reduce((s, r) => s + r.ms, 0) / ok.length);
+        if (Math.abs(hrRR - this.hr) / this.hr > Q.hrMismatch) bump(1, 'HF en RR niet consistent');
+      }
+      if (ect) reasons.push(ect + '× mogelijke extrasystole');
+    } else this.q('.valid').textContent = '–';
+
+    if (this.hasEcg) {
+      if (now - (this.lastEcgT || this.connectT || now) > 2000) bump(2, 'ECG-stroom onderbroken');
+      else {
+        const e = this.ecgQuality();
+        if (e) {
+          this.q('.amp').textContent = (e.amp / 1000).toFixed(1).replace('.', ',');
+          this.q('.snr').textContent = Math.round(e.snr);
+          if (e.amp < Q.flat) bump(2, 'vlak ECG-signaal');
+          else if (e.amp < Q.ampRed) bump(2, 'QRS-amplitude zeer laag');
+          else if (e.amp < Q.ampOrange) bump(1, 'lage QRS-amplitude');
+          if (e.amp >= Q.flat) {
+            if (e.snr < Q.snrRed) bump(2, 'zeer veel ruis');
+            else if (e.snr < Q.snrOrange) bump(1, 'verhoogde ruis');
+          }
+        }
+      }
+    }
+    if (calibrating && level === 0) { this.setQuality(-1, ['bezig… (eerste slagen)']); return; }
+    this.setQuality(level, reasons.length ? reasons : ['goed signaal']);
+  }
+
+  setQuality(level, reasons) {
+    this.qLevel = level; this.qText = reasons.join(' · ');
+    const b = this.q('.qbadge');
+    b.className = 'qbadge' + (level >= 0 ? ' q' + level : '');
+    this.q('.qtext').textContent = this.qText;
+    this.el.classList.toggle('q2', level === 2);
+  }
+
+  displayName() { return this.q('.label').value.trim() || this.device.name || 'Polar-sensor'; }
+
+  render(now) {
+    if (this.hasEcg && this.connected && this.wrap) this.renderEcg(now);
+    if (this.rrDirty && !state.frozen) this.drawTacho();
+  }
+
+  renderEcg(now) {
+    const q = this.queue;
+    if (!this.playing) {
+      if (q.length < FS * 0.4) { this.lastT = now; return; }    // kleine buffer voor vloeiende weergave
+      this.playing = true; this.lastT = now; this.budget = 0;
+    }
+    this.budget += (now - this.lastT) * FS / 1000; this.lastT = now;
+    let n = Math.floor(this.budget); this.budget -= n;
+    if (q.length - n > FS * 1.2) n = q.length - Math.round(FS * 0.5);  // achterstand inhalen
+    if (n > q.length) { n = q.length; this.budget = 0; }
+    if (n <= 0) return;
+    const raw = q.splice(0, n);
+
+    // optionele hoogdoorlaat 0,5 Hz (1e orde) tegen basislijnzwerving; filterstatus loopt altijd mee
+    const rc = 1 / (2 * Math.PI * 0.5), dt = 1 / FS, a = rc / (rc + dt);
+    const out = new Array(raw.length);
+    for (let i = 0; i < raw.length; i++) {
+      const x = raw[i];
+      this.hpY = a * (this.hpY + x - this.hpX); this.hpX = x;
+      out[i] = state.filter === 'hp' ? this.hpY : x;
+    }
+    if (state.frozen || this.offscreen || !this.w) return;
+    if (state.filter === 'raw') {
+      // ruwe modus: houd de curve in beeld door een traag gemiddelde (≈ 4 s) af te trekken; vorm blijft onaangetast
+      if (this.base === undefined) this.base = raw[0];
+      for (let i = 0; i < out.length; i++) { this.base += (raw[i] - this.base) / (FS * 4); out[i] = raw[i] - this.base; }
+    }
+
+    const ctx = this.tctx, w = this.w, h = this.h;
+    const dx = state.speed * this.pxPerMm / FS;
+    const k = state.gain * this.pxPerMm / 1000;                   // px per µV
+    const gap = Math.max(10, 4 * this.pxPerMm);
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 1.4; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (this.prevY !== null) ctx.moveTo(this.x, this.prevY);
+    for (const v of out) {
+      let nx = this.x + dx;
+      if (nx >= w) { ctx.stroke(); ctx.beginPath(); nx = 0; this.prevY = null; ctx.clearRect(0, 0, gap, h); }
+      const y = Math.min(h - 1, Math.max(1, h / 2 - v * k));
+      ctx.clearRect(Math.floor(nx) + 2, 0, gap, h);
+      if (this.prevY === null) ctx.moveTo(nx, y); else ctx.lineTo(nx, y);
+      this.x = nx; this.prevY = y;
+    }
+    ctx.stroke();
+  }
+
+  drawTacho(force) {
+    this.rrDirty = false;
+    const c = this.tacho, dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (!w) return;
+    if (force || c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const lo = 300, hi = 1500, padL = 38;
+    const yOf = ms => h - 4 - (Math.min(hi, Math.max(lo, ms)) - lo) / (hi - lo) * (h - 8);
+    g.font = '10px Segoe UI, sans-serif'; g.fillStyle = '#5f6b7a'; g.strokeStyle = '#eceef1'; g.lineWidth = 1;
+    for (const ms of [400, 600, 800, 1000, 1200, 1400]) {
+      const y = Math.round(yOf(ms)) + .5;
+      g.beginPath(); g.moveTo(padL, y); g.lineTo(w, y); g.stroke();
+      g.fillText(ms, 4, y + 3);
+    }
+    if (!this.rr.length) return;
+    const now = performance.now(), span = TACHO_SECONDS * 1000;
+    const xOf = t => padL + (1 - (now - t) / span) * (w - padL - 4);
+    g.strokeStyle = 'rgba(11,107,203,.35)'; g.beginPath();
+    this.rr.forEach((r, i) => { const x = xOf(r.t), y = yOf(r.ms); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+    const col = { ok: '#0b6bcb', ect: '#e8a317', art: '#d92d20' };
+    for (const r of this.rr) {
+      g.fillStyle = col[r.cls] || col.ok;
+      g.beginPath(); g.arc(xOf(r.t), yOf(r.ms), r.cls === 'ok' ? 2.2 : 3.2, 0, 2 * Math.PI); g.fill();
+    }
+  }
+
+  onDisconnect() {
+    this.connected = false; this.playing = false; this.queue = [];
+    if (!this.removed) {
+      this.setStatus('verbinding verbroken', 'err');
+      this.q('.reconnect').style.display = '';
+      this.setQuality(2, ['niet verbonden']);
+      renderOverview();
+    }
+  }
+
+  remove() {
+    this.removed = true;
+    try { if (this.device.gatt.connected) this.device.gatt.disconnect(); } catch (_) {}
+    if (this.ro) this.ro.disconnect();
+    sensors.delete(this);
+    this.el.remove();
+    renderOverview();
+    applyLayout();
+    if (!sensors.size) {
+      document.getElementById('empty').style.display = '';
+      if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    }
+  }
+}
+
+/* ---------- Tekenlus ---------- */
+function frame(now) { sensors.forEach(s => s.render(now)); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+setInterval(() => {
+  sensors.forEach(s => { if (!state.frozen) s.rrDirty = true; s.assessQuality(); });   // tachogram doorschuiven + kwaliteit
+  renderOverview();
+}, 1000);
+
+/* Overzicht bovenaan: één chip per sensor met kwaliteitskleur */
+function renderOverview() {
+  const ov = document.getElementById('overview');
+  ov.replaceChildren();
+  for (const s of sensors) {
+    const c = document.createElement('div');
+    c.className = 'chip' + (s.qLevel >= 0 ? ' q' + s.qLevel : '');
+    const d = document.createElement('span'); d.className = 'dot';
+    const t = document.createElement('span');
+    t.textContent = s.displayName() + (s.qLevel > 0 ? ' – ' + s.qText : '');
+    c.title = s.qText;
+    c.append(d, t);
+    c.addEventListener('click', () => {
+      if (state.tiles === 'all') { s.el.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+      // tik op een sensor in tegelweergave → die sensor alleen, volledig scherm
+      const idx = [...sensors].indexOf(s);
+      state.tiles = '1'; state.page = idx; applyLayout();
+    });
+    ov.appendChild(c);
+  }
+  setHdr();
+}
+window.addEventListener('beforeunload', () => sensors.forEach(s => { try { s.device.gatt.disconnect(); } catch (_) {} }));
+</script>
+</body>
+</html>
