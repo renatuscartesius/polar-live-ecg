@@ -84,6 +84,7 @@
   </label>
   <span id="pager"><button id="prev" title="Vorige pagina">◀</button><span id="pageinfo"></span><button id="next" title="Volgende pagina">▶</button></span>
   <button id="freeze" title="Beeld bevriezen om te beoordelen (spatiebalk)">❚❚ Bevriezen</button>
+  <button id="disconnectAll" title="Alle Bluetooth-verbindingen verbreken (einde sessie)" style="display:none">⏏ Alles loskoppelen</button>
   <span id="support"></span>
   <div id="overview" aria-label="Signaalkwaliteit alle sensoren"></div>
 </header>
@@ -177,6 +178,7 @@ function toggleFreeze() {
 }
 window.addEventListener('resize', () => { setHdr(); sensors.forEach(s => { s.rrDirty = true; }); });
 document.getElementById('tiles').addEventListener('change', e => { state.tiles = e.target.value; state.page = 0; applyLayout(); });
+document.getElementById('disconnectAll').addEventListener('click', () => { [...sensors].forEach(s => s.remove()); });
 document.getElementById('prev').addEventListener('click', () => { state.page--; applyLayout(); });
 document.getElementById('next').addEventListener('click', () => { state.page++; applyLayout(); });
 
@@ -207,6 +209,7 @@ function applyLayout() {
   pager.style.display = tiled && pages > 1 ? 'flex' : 'none';
   document.getElementById('pageinfo').textContent = (state.page + 1) + ' / ' + pages;
   document.getElementById('tiles').value = state.tiles;
+  document.getElementById('disconnectAll').style.display = list.length ? '' : 'none';
   setHdr();
   requestAnimationFrame(() => sensors.forEach(s => { if (!s.offscreen) s.layout(); }));
 }
@@ -693,7 +696,10 @@ function renderOverview() {
   }
   setHdr();
 }
-window.addEventListener('beforeunload', () => sensors.forEach(s => { try { s.device.gatt.disconnect(); } catch (_) {} }));
+// verbindingen netjes verbreken bij sluiten/verlaten van de pagina (ook op Android: pagehide)
+const disconnectAllQuiet = () => sensors.forEach(s => { s.removed = true; try { s.device.gatt.disconnect(); } catch (_) {} });
+window.addEventListener('beforeunload', disconnectAllQuiet);
+window.addEventListener('pagehide', disconnectAllQuiet);
 </script>
 </body>
 </html>
