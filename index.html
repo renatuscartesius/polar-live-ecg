@@ -4,9 +4,12 @@
 <meta charset="utf-8">
 <!-- Beveiliging: deze pagina mag GEEN enkele netwerkverbinding maken (connect-src 'none'),
      laadt geen externe scripts/stijlen en slaat niets op. Alle data blijft in het geheugen van de browser. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b6bcb">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
 <title>Polar live ECG – cardiale revalidatie</title>
 <style>
   :root { --bg:#f4f5f7; --card:#fff; --ink:#1b1f24; --muted:#5f6b7a; --line:#d9dde3; --accent:#0b6bcb; --ok:#1a7f37; --warn:#b54708; --err:#b42318; }
@@ -113,6 +116,7 @@
       <li><b>Geen installatie:</b> één statisch HTML-bestand, geopend in Microsoft Edge of Google Chrome. Gebruikt de ingebouwde browser-API <i>Web Bluetooth</i>.</li>
       <li><b>Geen netwerkverkeer:</b> Content-Security-Policy <code>default-src 'none'; connect-src 'none'</code> – de browser blokkeert elke verbinding naar buiten. Geen externe bibliotheken, geen CDN, geen tracking.</li>
       <li><b>Geen dataopslag:</b> geen localStorage/IndexedDB/cookies, geen bestanden weggeschreven. Er worden geen persoonsgegevens verwerkt; sensoren worden enkel herkend aan hun Polar-toestel-ID.</li>
+      <li><b>Installeerbaar als app (PWA):</b> via https kan Chrome de pagina als app installeren. Een service worker (<code>sw.js</code>) bewaart enkel de eigen programmabestanden (HTML, manifest, iconen) in de browsercache zodat de app ook zonder wifi opent; er wordt geen meetdata in bewaard.</li>
       <li><b>Bluetooth-scope:</b> de browser toont een keuzevenster; alleen toestellen met naam "Polar…" zijn zichtbaar en alleen hartslag-, batterij- en Polar-meetservice (PMD) worden aangesproken. Verbinding vraagt telkens een expliciete klik van de gebruiker.</li>
       <li><b>Beleid:</b> als Web Bluetooth via groepsbeleid is uitgeschakeld (<code>DefaultWebBluetoothGuardSetting</code>), kan het voor dit bestand of een intranet-URL toegestaan worden met <code>WebBluetoothAllowedForUrls</code>. Alternatief: het bestand op een interne HTTPS-server plaatsen.</li>
       <li><b>Kwaliteitsdrempels:</b> aanpasbaar in het object <code>Q</code> bovenaan het script.</li>
@@ -699,6 +703,11 @@ class Sensor {
       if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     }
   }
+}
+
+/* ---------- Installeerbaar als app (alleen via https; bewaart enkel de eigen bestanden) ---------- */
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
 /* ---------- Tekenlus ---------- */
